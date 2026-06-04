@@ -3,8 +3,8 @@
 The software platform for running the best vending machines on the planet: fleet management,
 inventory, and sales for operators.
 
-> **Status:** Milestone **M0 — Foundation**. This is the runnable scaffold (stack, data model, CI,
-> deploy skeleton). Feature milestones build on top of it.
+> **Status:** Milestone **M1 — Fleet Management**. Builds on the M0 foundation with the fleet data
+> model and a JSON API for machines, products, locations, and inventory. See [Fleet API](#fleet-api-m1).
 
 ## Tech stack (thesis)
 
@@ -64,6 +64,48 @@ Health check: `curl http://localhost:3000/api/health` → `{"status":"ok",...}`
 
 A `Makefile` mirrors the most common targets (`make install`, `make dev`, `make run`, `make test`,
 `make lint`) for those who prefer `make`. The npm scripts above are the source of truth.
+
+## Fleet API (M1)
+
+JSON API served from the same Next.js app under `/api`. All responses are wrapped in an envelope:
+success returns `{ "data": ... }`; errors return `{ "error": { "message", "details" } }` with an
+appropriate status (`400` validation, `404` not found, `409` unique conflict).
+
+| Resource         | Collection (`/api/...`) | Item (`/api/.../:id`) | List filters |
+| ---------------- | ----------------------- | --------------------- | ------------ |
+| Machines         | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `status`, `locationId`, `q` (name/serial) |
+| Products         | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `category`, `q` (name) |
+| Locations        | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `region`, `q` (name) |
+| Inventory slots  | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `machineId`, `productId`, `lowStock` (+`lowStockThreshold`) |
+
+Notes:
+
+- `GET /api/machines/:id` embeds the machine's inventory `slots`; `GET /api/locations/:id` embeds its
+  `machines`.
+- Money is integer **cents** (`unitPriceCents`). Inventory `quantity` may not exceed `capacity`.
+- Machine `status` is one of `ONLINE`, `OFFLINE`, `MAINTENANCE`, `DECOMMISSIONED`.
+
+Examples:
+
+```bash
+# Create a product, then a machine, then stock a slot
+curl -X POST localhost:3000/api/products \
+  -H 'content-type: application/json' \
+  -d '{"sku":"WTR-500","name":"Spring Water 500ml","category":"Drinks","unitPriceCents":150}'
+
+curl -X POST localhost:3000/api/machines \
+  -H 'content-type: application/json' \
+  -d '{"name":"Lobby Machine 1","serialNumber":"VV-0001","status":"ONLINE"}'
+
+# List only online machines
+curl 'localhost:3000/api/machines?status=ONLINE'
+
+# Find near-empty slots across the fleet
+curl 'localhost:3000/api/inventory-slots?lowStock=true&lowStockThreshold=3'
+```
+
+`npm run db:seed` loads a realistic fleet (5 locations, 10 products, 10 machines, 60 slots) to explore
+these endpoints against.
 
 ## Run with Docker
 

@@ -77,20 +77,43 @@ src/
   app/
     layout.tsx            # root layout
     page.tsx              # operator console landing (placeholder)
-    api/health/route.ts   # liveness endpoint
+    api/
+      health/route.ts     # liveness endpoint
+      machines/           # GET list / POST + [id]: GET / PATCH / DELETE
+      products/           # GET list / POST + [id]: GET / PATCH / DELETE
+      locations/          # GET list / POST + [id]: GET / PATCH / DELETE
+      inventory-slots/    # GET list / POST + [id]: GET / PATCH / DELETE
   db/
     schema.ts             # data model (source of truth)
+    enums.ts              # allowed values for TEXT "enum" columns
     client.ts             # node:sqlite + Drizzle sqlite-proxy connection
     migrate.ts            # applies generated SQL migrations
     seed.ts               # sample fleet data
   lib/
+    api.ts                # response envelope, ApiError, DB-error mapping
+    validate.ts           # request-body field validators
     money.ts              # integer-cents money helpers
 drizzle/                  # generated SQL migrations + journal (committed)
-tests/                    # Vitest tests
+tests/                    # Vitest tests (incl. api.test.ts: route-level coverage)
 .github/workflows/ci.yml  # CI: install → generate → lint → typecheck → test → build
 Dockerfile                # deploy skeleton
 Makefile                  # convenience wrappers over npm scripts
 ```
+
+## API design (M1)
+
+The API is a thin layer over Drizzle. Each route handler validates input, runs one query, and returns
+data; cross-cutting concerns live in `src/lib`:
+
+- **Envelope.** Success → `{ data }`; failure → `{ error: { message, details } }`. `ok`/`created`
+  helpers in `api.ts` keep this consistent.
+- **Errors.** Validators throw `ApiError(status, message)`; the `handle()` wrapper catches it and also
+  maps SQLite `UNIQUE`/`FOREIGN KEY` violations to `409`/`400` (the original driver error is unwrapped
+  from Drizzle's `cause` chain).
+- **Validation.** `validate.ts` provides small `req*`/`opt*` field helpers. `opt*` returns `undefined`
+  for absent keys so `PATCH` handlers build partial updates from only the fields that were sent.
+- **Invariants enforced at the API:** inventory `quantity ≤ capacity`; machine `status` ∈ the documented
+  set; monetary fields are non-negative integer cents.
 
 ## Testing strategy
 
