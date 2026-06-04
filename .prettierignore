@@ -1,0 +1,5 @@
+node_modules
+.next
+drizzle
+*.md
+package-lock.json

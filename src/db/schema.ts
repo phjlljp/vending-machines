@@ -1,0 +1,136 @@
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+// Vending Ventures — core data model (v1, milestone M0).
+//
+// Drizzle is the authoring layer: this schema is the single source of truth.
+// `npm run db:generate` (drizzle-kit) emits versioned SQL migrations from it.
+// Money is stored as integer cents to avoid floating-point bugs.
+// Status/category fields are TEXT with documented allowed values (SQLite has no
+// native enums); these promote cleanly to Postgres enums when we move to prod.
+
+const id = () =>
+  text("id")
+    .primaryKey()
+    .$defaultFn(() => randomUUID());
+
+const createdAt = () =>
+  integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .default(sql`(unixepoch())`);
+
+const updatedAt = () =>
+  integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .default(sql`(unixepoch())`);
+
+/** A site where one or more machines are placed. */
+export const locations = sqliteTable("locations", {
+  id: id(),
+  name: text("name").notNull(),
+  address: text("address"),
+  city: text("city"),
+  region: text("region"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** A physical vending machine in the fleet. */
+export const machines = sqliteTable(
+  "machines",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    model: text("model"),
+    serialNumber: text("serial_number").notNull(),
+    // Allowed: "ONLINE" | "OFFLINE" | "MAINTENANCE" | "DECOMMISSIONED"
+    status: text("status").notNull().default("OFFLINE"),
+    locationId: text("location_id").references(() => locations.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("machines_serial_number_unique").on(t.serialNumber),
+    index("machines_location_id_idx").on(t.locationId),
+    index("machines_status_idx").on(t.status),
+  ],
+);
+
+/** A sellable product (catalog item), independent of any machine. */
+export const products = sqliteTable(
+  "products",
+  {
+    id: id(),
+    sku: text("sku").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    category: text("category"),
+    // Price in integer cents.
+    unitPriceCents: integer("unit_price_cents").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("products_sku_unique").on(t.sku)],
+);
+
+/** A physical slot inside a machine that holds units of a product. */
+export const inventorySlots = sqliteTable(
+  "inventory_slots",
+  {
+    id: id(),
+    machineId: text("machine_id")
+      .notNull()
+      .references(() => machines.id, { onDelete: "cascade" }),
+    // Operator-facing slot code, e.g. "A1", "B3".
+    code: text("code").notNull(),
+    productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+    capacity: integer("capacity").notNull().default(10),
+    quantity: integer("quantity").notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("inventory_slots_machine_code_unique").on(t.machineId, t.code),
+    index("inventory_slots_product_id_idx").on(t.productId),
+  ],
+);
+
+/** A completed (or attempted) sale. Defined now; fleshed out in a later milestone. */
+export const salesTransactions = sqliteTable(
+  "sales_transactions",
+  {
+    id: id(),
+    machineId: text("machine_id")
+      .notNull()
+      .references(() => machines.id, { onDelete: "cascade" }),
+    slotId: text("slot_id").references(() => inventorySlots.id, { onDelete: "set null" }),
+    productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+    quantity: integer("quantity").notNull().default(1),
+    // Snapshot of unit price at time of sale, in integer cents.
+    unitPriceCents: integer("unit_price_cents").notNull(),
+    // quantity * unitPriceCents, stored for reporting convenience.
+    totalCents: integer("total_cents").notNull(),
+    // Allowed: "CARD" | "CASH" | "MOBILE" | "UNKNOWN"
+    paymentMethod: text("payment_method").notNull().default("UNKNOWN"),
+    // Allowed: "COMPLETED" | "FAILED" | "REFUNDED"
+    status: text("status").notNull().default("COMPLETED"),
+    occurredAt: integer("occurred_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("sales_transactions_machine_id_idx").on(t.machineId),
+    index("sales_transactions_product_id_idx").on(t.productId),
+    index("sales_transactions_occurred_at_idx").on(t.occurredAt),
+  ],
+);
+
+export type Machine = typeof machines.$inferSelect;
+export type NewMachine = typeof machines.$inferInsert;
+export type Product = typeof products.$inferSelect;
+export type NewProduct = typeof products.$inferInsert;
+export type InventorySlot = typeof inventorySlots.$inferSelect;
+export type Location = typeof locations.$inferSelect;
+export type SalesTransaction = typeof salesTransactions.$inferSelect;
