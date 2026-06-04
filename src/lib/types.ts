@@ -145,6 +145,10 @@ export interface Sale {
   totalCents: number;
   paymentMethod: PaymentMethod;
   status: TransactionStatus;
+  /** Provider that handled the cashless charge (e.g. "stub"); null otherwise. */
+  paymentProvider: string | null;
+  /** Provider's charge/authorization reference; null for cash/unknown/manual. */
+  paymentRef: string | null;
   occurredAt: string;
   createdAt: string;
 }
@@ -174,10 +178,20 @@ export interface SalesAnalytics {
     transactions: number;
   }[];
   byDay: { date: string; revenueCents: number; units: number; transactions: number }[];
-  topSellers: { productId: string; productName: string | null; units: number; revenueCents: number }[];
+  topSellers: {
+    productId: string;
+    productName: string | null;
+    units: number;
+    revenueCents: number;
+  }[];
   demand: {
     windowDays: number;
     overallUnitsPerDay: number;
-    byProduct: { productId: string; productName: string | null; units: number; unitsPerDay: number }[];
+    byProduct: {
+      productId: string;
+      productName: string | null;
+      units: number;
+      unitsPerDay: number;
+    }[];
   };
 }

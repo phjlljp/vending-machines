@@ -25,6 +25,12 @@ export const badRequest = (message: string, details?: unknown) =>
   new ApiError(400, message, details);
 export const notFound = (message = "Not found") => new ApiError(404, message);
 export const conflict = (message: string) => new ApiError(409, message);
+/** 402 — a cashless payment was declined by the provider. */
+export const paymentRequired = (message: string, details?: unknown) =>
+  new ApiError(402, message, details);
+/** 502 — the payment provider failed (network/gateway error), not a decline. */
+export const badGateway = (message: string, details?: unknown) =>
+  new ApiError(502, message, details);
 
 /** Success envelope: `{ data }`. */
 export function ok<T>(data: T, status = 200): NextResponse {

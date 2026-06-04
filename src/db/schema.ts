@@ -171,6 +171,14 @@ export const salesTransactions = sqliteTable(
     paymentMethod: text("payment_method").notNull().default("UNKNOWN"),
     // Allowed: "COMPLETED" | "FAILED" | "REFUNDED"
     status: text("status").notNull().default("COMPLETED"),
+    // Cashless-payment audit trail (M3). `paymentProvider` is the provider that
+    // authorized/captured the charge (e.g. "stub"); `paymentRef` is that
+    // provider's opaque charge/authorization reference, kept so a later refund
+    // or reconciliation can address the original transaction. Both are `null`
+    // for cash, unknown, or manually-entered ledger rows that never hit a
+    // provider. No card numbers / PII are ever stored here.
+    paymentProvider: text("payment_provider"),
+    paymentRef: text("payment_ref"),
     occurredAt: integer("occurred_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),

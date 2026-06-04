@@ -123,6 +123,47 @@ series, top sellers, and a basic demand signal (units/day over the window). Only
 count toward the figures. Keeping the maths pure (no DB, no clock) mirrors `health.ts`/`restock.ts`
 and makes it unit-testable in isolation. The operator dashboard surfaces this at `/analytics`.
 
+### Payments (M3)
+
+Cashless payments go through a single **`PaymentProvider` interface**
+([`src/lib/payments/types.ts`](./src/lib/payments/types.ts)) so the sales flow is
+written once, against the interface, never against a specific gateway. The model
+is the standard unattended-retail card flow: **authorize → capture** on a
+successful vend, **void** if the vend fails before capture, **refund** later.
+Amounts are integer cents + an ISO-4217 currency; every call takes an
+`idempotencyKey` so a retried charge can't double-bill. **No PAN / cardholder
+data crosses the interface** — only opaque, non-PII tracing ids in `metadata`.
+
+- **Provider selection** is by the `PAYMENTS_PROVIDER` env var (default `stub`),
+  resolved in [`src/lib/payments/index.ts`](./src/lib/payments/index.ts). Only the
+  sandbox **`StubPaymentProvider`** ([`stub.ts`](./src/lib/payments/stub.ts)) ships
+  today: it needs no keys, approves by default, and exposes deterministic test
+  hooks (`payment.simulate` = `"decline"` / `"error"`) so the unhappy paths are
+  exercisable. An unrecognized provider name **fails fast** rather than silently
+  falling back to the stub.
+- **Sales wiring** ([`src/app/api/sales/route.ts`](./src/app/api/sales/route.ts)):
+  a `COMPLETED` sale with a cashless method (`CARD`/`MOBILE`) and nonzero total is
+  authorized then captured before the slot is decremented and the sale is recorded
+  `COMPLETED` with `paymentProvider` + `paymentRef`. A **decline** writes a `FAILED`
+  ledger row (no inventory change) and returns **402**; a **gateway error** writes
+  `FAILED` and returns **502**. Cash/unknown sales, non-completions, and free vends
+  skip the provider. Stock is checked *before* charging so a sure-to-fail vend never
+  hits the provider.
+- **Audit trail:** `sales_transactions.payment_provider` / `payment_ref` persist
+  which provider handled a charge and its reference, so a future refund or
+  reconciliation can address the original transaction. Both are `null` for
+  cash/unknown/manual rows.
+
+**Swapping in a real provider** is: implement `PaymentProvider`, register it in
+`createPaymentProvider`, set `PAYMENTS_PROVIDER` + inject the provider's keys via
+env — no change to the sales flow.
+
+> **GATING (one-way door).** Payments + PII is a one-way door. Enabling any
+> real-money / production provider requires a **Security Engineer review** (once
+> hired) and **CEO sign-off** before going live. The stub is sandbox-only and
+> holds no real money, so it ships without that gate; the gate triggers the moment
+> a non-stub provider is wired.
+
 ## Project layout
 
 ```
@@ -137,7 +178,7 @@ src/
       products/           # GET list / POST + [id]: GET / PATCH / DELETE
       locations/          # GET list / POST + [id]: GET / PATCH / DELETE
       inventory-slots/    # GET list / POST + [id]: GET / PATCH / DELETE
-      sales/              # POST record sale (decrements inventory) / GET list (M3)
+      sales/              # POST record sale (authorize/capture + decrement) / GET list (M3)
       analytics/sales/    # GET revenue / top sellers / daily series / demand (M3)
   db/
     schema.ts             # data model (source of truth)
@@ -150,6 +191,7 @@ src/
     validate.ts           # request-body field validators
     health.ts             # telemetry-derived machine health (M2)
     analytics.ts          # pure sales aggregation: revenue/top sellers/demand (M3)
+    payments/             # PaymentProvider interface + stub provider + factory (M3)
     money.ts              # integer-cents money helpers
 drizzle/                  # generated SQL migrations + journal (committed)
 tests/                    # Vitest tests (incl. api.test.ts: route-level coverage)
