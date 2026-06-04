@@ -178,6 +178,9 @@ let productsRoute: typeof import("@/app/api/products/route");
 let locationsRoute: typeof import("@/app/api/locations/route");
 let alertsRoute: typeof import("@/app/api/alerts/route");
 let restockRoute: typeof import("@/app/api/restock-list/route");
+let telemetryRoute: typeof import("@/app/api/machines/[id]/telemetry/route");
+
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 const jsonReq = (method: string, body?: unknown, search?: string) =>
   new Request(`http://test/api${search ? `?${search}` : ""}`, {
@@ -207,6 +210,7 @@ describe("alerts + restock-list API", () => {
     locationsRoute = await import("@/app/api/locations/route");
     alertsRoute = await import("@/app/api/alerts/route");
     restockRoute = await import("@/app/api/restock-list/route");
+    telemetryRoute = await import("@/app/api/machines/[id]/telemetry/route");
 
     const loc = await call(
       locationsRoute.POST(jsonReq("POST", { name: "Restock Site", region: "TX" })),
@@ -294,6 +298,48 @@ describe("alerts + restock-list API", () => {
     // refill: A1 0→10 = 10, A2 5→10 = 5 → 15
     expect(machine.totalRefillUnits).toBe(15);
     expect(machine.outCount).toBe(1);
+  });
+
+  it("turns a below-threshold telemetry report into an alert + restock entry", async () => {
+    // Acceptance path: a machine reports stock below threshold via telemetry,
+    // and the system surfaces the alert and a restock line for it.
+    const m = await call(
+      machinesRoute.POST(jsonReq("POST", { name: "Telemetry Restock", serialNumber: "SN-TR-1" })),
+    );
+    const tmId = m.body.data.id;
+    await call(
+      slotsRoute.POST(
+        jsonReq("POST", { machineId: tmId, code: "B1", productId, capacity: 10, quantity: 10 }),
+      ),
+    );
+
+    // Fully stocked → no alert for this machine yet.
+    const before = await call(alertsRoute.GET(jsonReq("GET", undefined, `machineId=${tmId}`)));
+    expect(before.body.data.alerts).toHaveLength(0);
+
+    // Device reports the slot has drained to 2 (product threshold is 5 → LOW).
+    const report = await call(
+      telemetryRoute.POST(
+        jsonReq("POST", {
+          status: "ONLINE",
+          reportedAt: new Date(Date.now() - 1000).toISOString(),
+          stock: [{ code: "B1", quantity: 2 }],
+        }),
+        ctx(tmId),
+      ),
+    );
+    expect(report.status).toBe(201);
+
+    const alerts = await call(alertsRoute.GET(jsonReq("GET", undefined, `machineId=${tmId}`)));
+    expect(alerts.body.data.alerts).toHaveLength(1);
+    expect(alerts.body.data.alerts[0]).toMatchObject({ slotCode: "B1", severity: "LOW", refillQty: 8 });
+
+    const restock = await call(restockRoute.GET(jsonReq("GET", undefined, `machineId=${tmId}`)));
+    const machine = restock.body.data.groups
+      .flatMap((g: any) => g.machines)
+      .find((mm: any) => mm.machineId === tmId);
+    expect(machine.items.map((i: any) => i.slotCode)).toEqual(["B1"]);
+    expect(machine.totalRefillUnits).toBe(8);
   });
 
   it("honours a threshold override on the restock list", async () => {
