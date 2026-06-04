@@ -2,7 +2,14 @@ import { eq } from "drizzle-orm";
 import { db } from "./client";
 import { MACHINE_STATUSES, type MachineStatus, type TelemetryStatus } from "./enums";
 import { runMigrations } from "./migrate";
-import { inventorySlots, locations, machines, products, telemetryEvents } from "./schema";
+import {
+  inventorySlots,
+  locations,
+  machines,
+  products,
+  salesTransactions,
+  telemetryEvents,
+} from "./schema";
 
 /**
  * Seed a realistic small fleet for local development and demos.
@@ -47,7 +54,8 @@ const MACHINES = Array.from({ length: 10 }, (_, i) => {
 });
 
 async function clear() {
-  // Order matters for FK integrity; telemetry/slots reference machines.
+  // Order matters for FK integrity; sales/telemetry/slots reference machines.
+  await db.delete(salesTransactions);
   await db.delete(telemetryEvents);
   await db.delete(inventorySlots);
   await db.delete(machines);
@@ -87,7 +95,46 @@ async function main() {
       return { machineId: machine.id, code, productId: product.id, capacity, quantity };
     });
   });
-  await db.insert(inventorySlots).values(slotValues);
+  const slotRows = await db.insert(inventorySlots).values(slotValues).returning();
+
+  // Seed a sales ledger over the last 30 days so analytics has real data to
+  // show. These are historical transactions for reporting; they intentionally
+  // do not re-derive current slot stock (that is set above and maintained live
+  // by the sales API). Deterministic, no randomness.
+  const DAY = 24 * 60 * 60 * 1000;
+  const SALE_WINDOW_DAYS = 30;
+  const PAYMENTS = ["CARD", "CARD", "MOBILE", "CASH"] as const;
+  const now2 = Date.now();
+  const productById = new Map(productRows.map((p) => [p.id, p]));
+
+  const saleValues: (typeof salesTransactions.$inferInsert)[] = [];
+  let seq = 0;
+  for (const slot of slotRows) {
+    if (!slot.productId) continue;
+    const product = productById.get(slot.productId);
+    if (!product) continue;
+    const count = 2 + (seq % 4); // 2–5 sales per slot
+    for (let k = 0; k < count; k++) {
+      const daysAgo = (seq * 7 + k * 3) % SALE_WINDOW_DAYS;
+      const occurredAt = new Date(now2 - daysAgo * DAY - ((seq + k) % 12) * 60 * 60 * 1000);
+      const quantity = 1 + ((seq + k) % 3);
+      const mod = (seq + k) % 11;
+      const status = mod === 0 ? "FAILED" : mod === 5 ? "REFUNDED" : "COMPLETED";
+      saleValues.push({
+        machineId: slot.machineId,
+        slotId: slot.id,
+        productId: product.id,
+        quantity,
+        unitPriceCents: product.unitPriceCents,
+        totalCents: product.unitPriceCents * quantity,
+        paymentMethod: PAYMENTS[(seq + k) % PAYMENTS.length],
+        status,
+        occurredAt,
+      });
+      seq++;
+    }
+  }
+  await db.insert(salesTransactions).values(saleValues);
 
   // Seed telemetry so the fleet shows a realistic spread of derived health:
   // most machines reported recently (ONLINE/ERROR), one went silent long ago
@@ -130,6 +177,7 @@ async function main() {
   console.log(
     `Seeded: ${locationRows.length} locations, ${productRows.length} products, ` +
       `${machineRows.length} machines, ${slotValues.length} inventory slots, ` +
+      `${saleValues.length} sales, ` +
       `${telemetryCount} telemetry reports (statuses: ${MACHINE_STATUSES.join("/")}).`,
   );
 }
