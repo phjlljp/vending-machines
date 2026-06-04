@@ -198,6 +198,11 @@ tbody tr:hover {
   background: rgba(245, 166, 35, 0.12);
   border-color: rgba(245, 166, 35, 0.3);
 }
+.badge-out {
+  color: var(--bad);
+  background: rgba(255, 92, 92, 0.12);
+  border-color: rgba(255, 92, 92, 0.3);
+}
 
 /* Forms / controls ------------------------------------------------------ */
 input,

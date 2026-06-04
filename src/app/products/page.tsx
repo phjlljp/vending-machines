@@ -71,6 +71,7 @@ export default function ProductsPage() {
                 <th>Name</th>
                 <th>Category</th>
                 <th>Price</th>
+                <th>Low ≤</th>
                 <th></th>
               </tr>
             </thead>
@@ -105,6 +106,9 @@ function ProductRow({
   const [name, setName] = useState(product.name);
   const [category, setCategory] = useState(product.category ?? "");
   const [price, setPrice] = useState((product.unitPriceCents / 100).toFixed(2));
+  const [threshold, setThreshold] = useState(
+    product.lowStockThreshold === null ? "" : String(product.lowStockThreshold),
+  );
   const [saving, setSaving] = useState(false);
 
   const reset = () => {
@@ -112,6 +116,7 @@ function ProductRow({
     setName(product.name);
     setCategory(product.category ?? "");
     setPrice((product.unitPriceCents / 100).toFixed(2));
+    setThreshold(product.lowStockThreshold === null ? "" : String(product.lowStockThreshold));
   };
 
   const save = async () => {
@@ -120,6 +125,15 @@ function ProductRow({
       onError("Price must be a non-negative number.");
       return;
     }
+    let thresholdValue: number | null = null;
+    if (threshold.trim() !== "") {
+      const t = Number(threshold);
+      if (!Number.isInteger(t) || t < 0) {
+        onError("Low-stock threshold must be a non-negative whole number (or blank for none).");
+        return;
+      }
+      thresholdValue = t;
+    }
     setSaving(true);
     try {
       await apiPatch(`/api/products/${product.id}`, {
@@ -127,6 +141,7 @@ function ProductRow({
         name,
         category: category || null,
         unitPriceCents: cents,
+        lowStockThreshold: thresholdValue,
       });
       setEditing(false);
       await onChanged();
@@ -164,6 +179,13 @@ function ProductRow({
         <td>{product.category ?? <span className="muted">—</span>}</td>
         <td style={{ fontVariantNumeric: "tabular-nums" }}>
           {formatCents(product.unitPriceCents)}
+        </td>
+        <td>
+          {product.lowStockThreshold === null ? (
+            <span className="muted">—</span>
+          ) : (
+            product.lowStockThreshold
+          )}
         </td>
         <td>
           <div className="row-actions">
@@ -209,6 +231,17 @@ function ProductRow({
         />
       </td>
       <td>
+        <input
+          className="cell-input"
+          type="number"
+          min={0}
+          value={threshold}
+          placeholder="—"
+          title="Default low-stock threshold for this product. Blank = use the fleet default."
+          onChange={(e) => setThreshold(e.target.value)}
+        />
+      </td>
+      <td>
         <div className="row-actions">
           <button className="primary small" onClick={save} disabled={saving}>
             {saving ? "…" : "Save"}
@@ -241,6 +274,7 @@ function AddProductForm({
   const [category, setCategory] = useState("");
   const [price, setPrice] = useState("");
   const [description, setDescription] = useState("");
+  const [threshold, setThreshold] = useState("");
   const [saving, setSaving] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
@@ -250,6 +284,15 @@ function AddProductForm({
       onError("Price must be a non-negative number.");
       return;
     }
+    let thresholdValue: number | undefined;
+    if (threshold.trim() !== "") {
+      const t = Number(threshold);
+      if (!Number.isInteger(t) || t < 0) {
+        onError("Low-stock threshold must be a non-negative whole number (or blank for none).");
+        return;
+      }
+      thresholdValue = t;
+    }
     setSaving(true);
     try {
       await apiPost("/api/products", {
@@ -258,6 +301,7 @@ function AddProductForm({
         category: category || undefined,
         description: description || undefined,
         unitPriceCents: cents,
+        lowStockThreshold: thresholdValue,
       });
       await onCreated();
     } catch (err) {
@@ -292,6 +336,16 @@ function AddProductForm({
             onChange={(e) => setPrice(e.target.value)}
             placeholder="1.50"
             required
+          />
+        </label>
+        <label className="field">
+          Low-stock threshold
+          <input
+            type="number"
+            min={0}
+            value={threshold}
+            onChange={(e) => setThreshold(e.target.value)}
+            placeholder="Fleet default"
           />
         </label>
         <label className="field" style={{ gridColumn: "1 / -1" }}>

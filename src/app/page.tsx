@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { apiGet, apiPost } from "@/lib/client";
 import {
-  LOW_STOCK_THRESHOLD,
+  type AlertsResponse,
   type InventorySlot,
   type Location,
   type Machine,
@@ -27,6 +27,7 @@ export default function FleetPage() {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [slots, setSlots] = useState<InventorySlot[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
+  const [alerts, setAlerts] = useState<AlertsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<MachineStatus | "">("");
@@ -35,14 +36,16 @@ export default function FleetPage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [m, s, l] = await Promise.all([
+      const [m, s, l, a] = await Promise.all([
         apiGet<Machine[]>("/api/machines"),
         apiGet<InventorySlot[]>("/api/inventory-slots"),
         apiGet<Location[]>("/api/locations"),
+        apiGet<AlertsResponse>("/api/alerts"),
       ]);
       setMachines(m);
       setSlots(s);
       setLocations(l);
+      setAlerts(a);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load fleet");
     } finally {
@@ -53,6 +56,16 @@ export default function FleetPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Authoritative low-stock counts come from the alerts API (which resolves the
+  // slot → product → fleet threshold), keyed by machine.
+  const lowByMachine = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of alerts?.alerts ?? []) {
+      map.set(a.machineId, (map.get(a.machineId) ?? 0) + 1);
+    }
+    return map;
+  }, [alerts]);
 
   const rows = useMemo<FleetRow[]>(() => {
     const locName = new Map(locations.map((l) => [l.id, l.name]));
@@ -70,10 +83,10 @@ export default function FleetPage() {
         quantity: ms.reduce((sum, s) => sum + s.quantity, 0),
         capacity: ms.reduce((sum, s) => sum + s.capacity, 0),
         slotCount: ms.length,
-        lowCount: ms.filter((s) => s.productId && s.quantity <= LOW_STOCK_THRESHOLD).length,
+        lowCount: lowByMachine.get(machine.id) ?? 0,
       };
     });
-  }, [machines, slots, locations]);
+  }, [machines, slots, locations, lowByMachine]);
 
   const visible = statusFilter ? rows.filter((r) => r.machine.status === statusFilter) : rows;
 

@@ -18,7 +18,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </Link>
           <div className="nav-links">
             <Link href="/">Fleet</Link>
+            <Link href="/restock">Restock</Link>
             <Link href="/products">Products</Link>
+            <Link href="/analytics">Analytics</Link>
           </div>
         </nav>
         {children}

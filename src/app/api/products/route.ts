@@ -2,7 +2,7 @@ import { and, asc, eq, like, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { products } from "@/db/schema";
 import { created, handle, ok, readJson } from "@/lib/api";
-import { optString, reqInt, reqString } from "@/lib/validate";
+import { optInt, optString, reqInt, reqString } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +36,7 @@ export const POST = handle(async (req: Request) => {
       description: optString(body, "description", { max: 1000 }),
       category: optString(body, "category", { max: 120 }),
       unitPriceCents: reqInt(body, "unitPriceCents", { min: 0 }),
+      lowStockThreshold: optInt(body, "lowStockThreshold", { min: 0 }),
     })
     .returning();
   return created(row);

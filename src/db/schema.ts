@@ -116,6 +116,10 @@ export const products = sqliteTable(
     category: text("category"),
     // Price in integer cents.
     unitPriceCents: integer("unit_price_cents").notNull(),
+    // Default low-stock threshold for this product, applied to any slot holding
+    // it that doesn't set its own override. `null` means "fall back to the
+    // fleet-wide default" (see lib/restock.ts). Quantity <= threshold is "low".
+    lowStockThreshold: integer("low_stock_threshold"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -135,6 +139,10 @@ export const inventorySlots = sqliteTable(
     productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
     capacity: integer("capacity").notNull().default(10),
     quantity: integer("quantity").notNull().default(0),
+    // Per-slot low-stock threshold override. Takes precedence over the
+    // product's default; `null` means "inherit" (product default, then the
+    // fleet-wide default). See lib/restock.ts for the resolution order.
+    lowStockThreshold: integer("low_stock_threshold"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

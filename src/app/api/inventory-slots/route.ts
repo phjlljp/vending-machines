@@ -2,7 +2,7 @@ import { and, asc, eq, lte, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { inventorySlots } from "@/db/schema";
 import { badRequest, created, handle, ok, readJson } from "@/lib/api";
-import { optInt, optString, reqInt, reqString } from "@/lib/validate";
+import { optInt, optNullableInt, optString, reqInt, reqString } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +41,7 @@ export const POST = handle(async (req: Request) => {
   const body = await readJson(req);
   const capacity = optInt(body, "capacity", { min: 0 });
   const quantity = optInt(body, "quantity", { min: 0 });
+  const lowStockThreshold = optNullableInt(body, "lowStockThreshold", { min: 0 });
   const effectiveCapacity = capacity ?? 10;
   if (quantity !== undefined && quantity > effectiveCapacity) {
     throw badRequest(`"quantity" (${quantity}) must not exceed capacity (${effectiveCapacity})`);
@@ -54,6 +55,7 @@ export const POST = handle(async (req: Request) => {
       productId: optString(body, "productId"),
       capacity,
       quantity,
+      lowStockThreshold: lowStockThreshold ?? undefined,
     })
     .returning();
   return created(row);

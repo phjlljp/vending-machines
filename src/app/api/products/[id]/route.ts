@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { products, type NewProduct } from "@/db/schema";
 import { handle, notFound, ok, readJson } from "@/lib/api";
-import { optInt, optNullableString, optString } from "@/lib/validate";
+import { optInt, optNullableInt, optNullableString, optString } from "@/lib/validate";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -35,6 +35,8 @@ export const PATCH = handle(async (req: Request, { params }: Ctx) => {
   if (category !== undefined) patch.category = category;
   const unitPriceCents = optInt(body, "unitPriceCents", { min: 0 });
   if (unitPriceCents !== undefined) patch.unitPriceCents = unitPriceCents;
+  const lowStockThreshold = optNullableInt(body, "lowStockThreshold", { min: 0 });
+  if (lowStockThreshold !== undefined) patch.lowStockThreshold = lowStockThreshold;
 
   patch.updatedAt = new Date();
   const [row] = await db.update(products).set(patch).where(eq(products.id, id)).returning();

@@ -1,4 +1,4 @@
-import type { MachineStatus } from "@/lib/types";
+import type { AlertSeverity, MachineStatus } from "@/lib/types";
 
 const STATUS_LABELS: Record<MachineStatus, string> = {
   ONLINE: "Online",
@@ -37,6 +37,16 @@ export function StockGauge({
         {quantity} / {capacity}
       </span>
     </div>
+  );
+}
+
+/** Pill for a low-stock alert severity: OUT (empty) or LOW. */
+export function SeverityBadge({ severity }: { severity: AlertSeverity }) {
+  return (
+    <span className={`badge badge-${severity === "OUT" ? "out" : "low"}`}>
+      <span className="dot" />
+      {severity === "OUT" ? "Out" : "Low"}
+    </span>
   );
 }
 

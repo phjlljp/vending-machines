@@ -64,7 +64,7 @@ Location 1───* Machine 1───* InventorySlot *───1 Product
 | `InventorySlot`    | A slot in a machine holding units of a product.  | Fleshed out |
 | `Location`         | A site hosting one or more machines.             | Defined (minimal) |
 | `TelemetryEvent`   | An append-only heartbeat report from a machine.  | Fleshed out (M2) |
-| `SalesTransaction` | A completed/attempted sale.                      | Defined (minimal) |
+| `SalesTransaction` | A completed/attempted sale.                      | Fleshed out (M3) |
 
 Referential integrity: deleting a `Machine` cascades to its slots, telemetry, and transactions;
 deleting a `Product` or `Location` nulls the references rather than destroying machines/sales history.
@@ -87,6 +87,42 @@ and "machine went silent" is correctly treated as down rather than trusting a st
 The authoritative definition is [`src/db/schema.ts`](./src/db/schema.ts); generated SQL migrations
 live in `drizzle/`.
 
+### Low-stock alerts & restocking (M2)
+
+Restocking is driven by a single piece of **pure** logic in [`src/lib/restock.ts`](./src/lib/restock.ts)
+so the API, dashboard, and tests all agree on "is this slot low?".
+
+- **Configurable thresholds, resolved most-specific-first:** `inventorySlots.lowStockThreshold`
+  (per-slot override) → `products.lowStockThreshold` (per-product default) → `DEFAULT_LOW_STOCK_THRESHOLD`
+  (fleet-wide fallback, 3). Both columns are nullable; `null` means "inherit the next level down".
+  A slot is **low** when it holds a product and its `quantity` is at or below the resolved threshold;
+  an empty (no-product) slot is never low (nothing to restock). Severity is `OUT` (quantity 0) or `LOW`.
+- **Alerts:** `GET /api/alerts` returns every low slot with machine + location context and a
+  `{ total, out, low }` summary. Filters: `machineId`, `locationId`, `severity`, and a `threshold`
+  override of the fleet fallback (slot/product overrides still win).
+- **Restock list:** `GET /api/restock-list` rolls the same alerts into a per-machine refill list
+  **grouped by location** for route efficiency, with `refillQty = capacity − quantity` per slot and
+  roll-up totals (machines to visit, slots, units to load, out-of-stock count). Filters: `locationId`,
+  `machineId`, `threshold`. Both endpoints read the whole (small) fleet via
+  [`src/lib/fleet.ts`](./src/lib/fleet.ts) and derive in-process — threshold resolution stays out of SQL.
+- **Dashboard:** the `/restock` page renders the location-grouped list; the Fleet page's low-stock
+  counts come from `/api/alerts`; slot and product editors expose the threshold field (blank = inherit).
+
+### Sales & analytics (M3)
+
+A sale is recorded against a machine and the **slot** that vended (preferred), or a product on that
+machine (the slot is resolved from it). Recording a `COMPLETED` sale decrements the slot's `quantity`
+in the same request and is rejected with `409` if the slot can't cover it; `FAILED`/`REFUNDED` sales
+are kept in the ledger but never touch inventory. The unit price is **snapshotted** onto the
+transaction at sale time, so later catalog price changes never rewrite revenue history.
+
+Analytics is a thin read layer over the ledger: `GET /api/analytics/sales` loads the matching sales
+(optionally filtered by `from`/`to`) and runs the pure aggregator in [`src/lib/analytics.ts`](./src/lib/analytics.ts),
+which produces revenue/units/AOV totals, per-machine and per-product breakdowns, a UTC-daily time
+series, top sellers, and a basic demand signal (units/day over the window). Only `COMPLETED` sales
+count toward the figures. Keeping the maths pure (no DB, no clock) mirrors `health.ts`/`restock.ts`
+and makes it unit-testable in isolation. The operator dashboard surfaces this at `/analytics`.
+
 ## Project layout
 
 ```
@@ -101,6 +137,8 @@ src/
       products/           # GET list / POST + [id]: GET / PATCH / DELETE
       locations/          # GET list / POST + [id]: GET / PATCH / DELETE
       inventory-slots/    # GET list / POST + [id]: GET / PATCH / DELETE
+      sales/              # POST record sale (decrements inventory) / GET list (M3)
+      analytics/sales/    # GET revenue / top sellers / daily series / demand (M3)
   db/
     schema.ts             # data model (source of truth)
     enums.ts              # allowed values for TEXT "enum" columns
@@ -111,6 +149,7 @@ src/
     api.ts                # response envelope, ApiError, DB-error mapping
     validate.ts           # request-body field validators
     health.ts             # telemetry-derived machine health (M2)
+    analytics.ts          # pure sales aggregation: revenue/top sellers/demand (M3)
     money.ts              # integer-cents money helpers
 drizzle/                  # generated SQL migrations + journal (committed)
 tests/                    # Vitest tests (incl. api.test.ts: route-level coverage)

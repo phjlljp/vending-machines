@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/client";
 import { formatCents } from "@/lib/money";
+import { effectiveThreshold } from "@/lib/restock";
 import {
-  LOW_STOCK_THRESHOLD,
   type InventorySlot,
   type Location,
   type MachineStatus,
@@ -175,6 +175,7 @@ function InventoryEditor({
                 <th>Product</th>
                 <th>Quantity</th>
                 <th>Capacity</th>
+                <th>Low ≤</th>
                 <th>Stock</th>
                 <th></th>
               </tr>
@@ -227,6 +228,9 @@ function SlotRow({
   const [productId, setProductId] = useState(slot.productId ?? "");
   const [quantity, setQuantity] = useState(String(slot.quantity));
   const [capacity, setCapacity] = useState(String(slot.capacity));
+  const [threshold, setThreshold] = useState(
+    slot.lowStockThreshold === null ? "" : String(slot.lowStockThreshold),
+  );
   const [saving, setSaving] = useState(false);
 
   // Re-sync when the underlying slot changes after a reload.
@@ -234,15 +238,21 @@ function SlotRow({
     setProductId(slot.productId ?? "");
     setQuantity(String(slot.quantity));
     setCapacity(String(slot.capacity));
-  }, [slot.productId, slot.quantity, slot.capacity]);
+    setThreshold(slot.lowStockThreshold === null ? "" : String(slot.lowStockThreshold));
+  }, [slot.productId, slot.quantity, slot.capacity, slot.lowStockThreshold]);
 
+  const savedThreshold = slot.lowStockThreshold === null ? "" : String(slot.lowStockThreshold);
   const dirty =
     productId !== (slot.productId ?? "") ||
     quantity !== String(slot.quantity) ||
-    capacity !== String(slot.capacity);
+    capacity !== String(slot.capacity) ||
+    threshold !== savedThreshold;
 
   const product = products.find((p) => p.id === slot.productId) ?? null;
-  const low = !!slot.productId && slot.quantity <= LOW_STOCK_THRESHOLD;
+  // Resolve the effective threshold (slot → product → fleet default) so the
+  // "low" indicator matches the alerts/restock API exactly.
+  const effective = effectiveThreshold(slot, product);
+  const low = !!slot.productId && slot.quantity <= effective;
 
   const save = async () => {
     const qty = Number(quantity);
@@ -251,12 +261,22 @@ function SlotRow({
       onError("Quantity and capacity must be non-negative whole numbers.");
       return;
     }
+    let thresholdValue: number | null = null;
+    if (threshold.trim() !== "") {
+      const t = Number(threshold);
+      if (!Number.isInteger(t) || t < 0) {
+        onError("Low-stock threshold must be a non-negative whole number (or blank to inherit).");
+        return;
+      }
+      thresholdValue = t;
+    }
     setSaving(true);
     try {
       await apiPatch(`/api/inventory-slots/${slot.id}`, {
         productId: productId || null,
         quantity: qty,
         capacity: cap,
+        lowStockThreshold: thresholdValue,
       });
       await onChanged();
     } catch (e) {
@@ -310,6 +330,17 @@ function SlotRow({
         />
       </td>
       <td>
+        <input
+          className="cell-input"
+          type="number"
+          min={0}
+          value={threshold}
+          placeholder={`${effective}`}
+          title="Per-slot low-stock threshold. Blank inherits the product, then fleet, default."
+          onChange={(e) => setThreshold(e.target.value)}
+        />
+      </td>
+      <td>
         <StockGauge quantity={slot.quantity} capacity={slot.capacity} low={low} />
         {product && (
           <div className="muted" style={{ fontSize: "0.78rem" }}>
@@ -346,10 +377,20 @@ function AddSlotForm({
   const [productId, setProductId] = useState("");
   const [capacity, setCapacity] = useState("10");
   const [quantity, setQuantity] = useState("0");
+  const [threshold, setThreshold] = useState("");
   const [saving, setSaving] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    let thresholdValue: number | undefined;
+    if (threshold.trim() !== "") {
+      const t = Number(threshold);
+      if (!Number.isInteger(t) || t < 0) {
+        onError("Low-stock threshold must be a non-negative whole number (or blank to inherit).");
+        return;
+      }
+      thresholdValue = t;
+    }
     setSaving(true);
     try {
       await apiPost("/api/inventory-slots", {
@@ -358,6 +399,7 @@ function AddSlotForm({
         productId: productId || undefined,
         capacity: Number(capacity),
         quantity: Number(quantity),
+        lowStockThreshold: thresholdValue,
       });
       await onCreated();
     } catch (err) {

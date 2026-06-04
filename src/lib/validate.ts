@@ -85,6 +85,17 @@ export function optInt(
   return asInt(obj[key], key, opts);
 }
 
+/** Optional integer that may be explicitly set to null (e.g. clearing an override). */
+export function optNullableInt(
+  obj: Record<string, unknown>,
+  key: string,
+  opts?: IntOpts,
+): number | null | undefined {
+  if (!(key in obj) || obj[key] === undefined) return undefined;
+  if (obj[key] === null) return null;
+  return asInt(obj[key], key, opts);
+}
+
 /**
  * Optional timestamp. Accepts an ISO-8601 string or epoch milliseconds (number)
  * and returns a `Date`; returns `undefined` when the key is absent. Throws 400

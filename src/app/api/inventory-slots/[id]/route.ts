@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { inventorySlots, type NewInventorySlot } from "@/db/schema";
 import { badRequest, handle, notFound, ok, readJson } from "@/lib/api";
-import { optInt, optNullableString, optString } from "@/lib/validate";
+import { optInt, optNullableInt, optNullableString, optString } from "@/lib/validate";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -33,6 +33,8 @@ export const PATCH = handle(async (req: Request, { params }: Ctx) => {
   if (capacity !== undefined) patch.capacity = capacity;
   const quantity = optInt(body, "quantity", { min: 0 });
   if (quantity !== undefined) patch.quantity = quantity;
+  const lowStockThreshold = optNullableInt(body, "lowStockThreshold", { min: 0 });
+  if (lowStockThreshold !== undefined) patch.lowStockThreshold = lowStockThreshold;
 
   const effectiveCapacity = capacity ?? current.capacity;
   const effectiveQuantity = quantity ?? current.quantity;
