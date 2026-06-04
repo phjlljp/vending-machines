@@ -1,41 +1,97 @@
 import { db } from "./client";
+import { MACHINE_STATUSES, type MachineStatus } from "./enums";
 import { runMigrations } from "./migrate";
 import { inventorySlots, locations, machines, products } from "./schema";
 
-/** Insert a small sample fleet for local development. */
+/**
+ * Seed a realistic small fleet for local development and demos.
+ *
+ * Idempotent: clears the fleet tables first, so `npm run db:seed` can be run
+ * repeatedly without unique-constraint errors. Deterministic (no randomness)
+ * so everyone gets the same fixture data.
+ */
+
+const LOCATIONS = [
+  { name: "Downtown Office Tower", address: "100 Congress Ave", city: "Austin", region: "TX" },
+  { name: "Riverside Tech Campus", address: "500 W 2nd St", city: "Austin", region: "TX" },
+  { name: "University Library", address: "21st & Speedway", city: "Austin", region: "TX" },
+  { name: "Mercy General Hospital", address: "900 E 30th St", city: "Austin", region: "TX" },
+  { name: "Airport Terminal C", address: "3600 Presidential Blvd", city: "Austin", region: "TX" },
+];
+
+const PRODUCTS = [
+  { sku: "WTR-500", name: "Spring Water 500ml", category: "Drinks", unitPriceCents: 150 },
+  { sku: "WTR-SPK", name: "Sparkling Water", category: "Drinks", unitPriceCents: 175 },
+  { sku: "COLA-CLA", name: "Classic Cola", category: "Drinks", unitPriceCents: 200 },
+  { sku: "COLA-DIET", name: "Diet Cola", category: "Drinks", unitPriceCents: 200 },
+  { sku: "ENRG-250", name: "Energy Drink 250ml", category: "Drinks", unitPriceCents: 325 },
+  { sku: "CHP-CLA", name: "Classic Chips", category: "Snacks", unitPriceCents: 200 },
+  { sku: "PRZ-SLT", name: "Salted Pretzels", category: "Snacks", unitPriceCents: 175 },
+  { sku: "GRN-BAR", name: "Granola Bar", category: "Snacks", unitPriceCents: 150 },
+  { sku: "TRL-MIX", name: "Trail Mix", category: "Snacks", unitPriceCents: 250 },
+  { sku: "CHOC-DRK", name: "Dark Chocolate Bar", category: "Snacks", unitPriceCents: 225 },
+];
+
+/** 10 machines spread across the locations, with varied models and statuses. */
+const MACHINES = Array.from({ length: 10 }, (_, i) => {
+  const n = i + 1;
+  const statuses: MachineStatus[] = ["ONLINE", "ONLINE", "ONLINE", "OFFLINE", "MAINTENANCE"];
+  return {
+    name: `Machine ${String(n).padStart(2, "0")}`,
+    model: n % 2 === 0 ? "VV-2026-Pro" : "VV-2026",
+    serialNumber: `VV-${String(n).padStart(4, "0")}`,
+    status: statuses[i % statuses.length],
+    locationIndex: i % LOCATIONS.length,
+  };
+});
+
+async function clear() {
+  // Order matters for FK integrity; slots reference machines/products.
+  await db.delete(inventorySlots);
+  await db.delete(machines);
+  await db.delete(products);
+  await db.delete(locations);
+}
+
 async function main() {
   runMigrations();
+  await clear();
 
-  const [location] = await db
-    .insert(locations)
-    .values({ name: "Downtown Office Tower", city: "Austin", region: "TX" })
-    .returning();
+  const locationRows = await db.insert(locations).values(LOCATIONS).returning();
+  const productRows = await db.insert(products).values(PRODUCTS).returning();
 
-  const inserted = await db
-    .insert(products)
-    .values([
-      { sku: "WTR-500", name: "Spring Water 500ml", category: "Drinks", unitPriceCents: 150 },
-      { sku: "CHP-CLA", name: "Classic Chips", category: "Snacks", unitPriceCents: 200 },
-    ])
-    .returning();
-
-  const [machine] = await db
+  const machineRows = await db
     .insert(machines)
-    .values({
-      name: "Lobby Machine 1",
-      model: "VV-2026",
-      serialNumber: "VV-0001",
-      status: "ONLINE",
-      locationId: location.id,
-    })
+    .values(
+      MACHINES.map((m) => ({
+        name: m.name,
+        model: m.model,
+        serialNumber: m.serialNumber,
+        status: m.status,
+        locationId: locationRows[m.locationIndex].id,
+      })),
+    )
     .returning();
 
-  await db.insert(inventorySlots).values([
-    { machineId: machine.id, code: "A1", productId: inserted[0].id, capacity: 12, quantity: 8 },
-    { machineId: machine.id, code: "A2", productId: inserted[1].id, capacity: 10, quantity: 3 },
-  ]);
+  // Give each machine 6 slots (A1–A3, B1–B3), cycling through the catalog with
+  // deterministic, varied stock levels (including some intentionally low).
+  const slotValues = machineRows.flatMap((machine, mi) => {
+    const codes = ["A1", "A2", "A3", "B1", "B2", "B3"];
+    return codes.map((code, si) => {
+      const product = productRows[(mi + si) % productRows.length];
+      const capacity = 12;
+      // Quantities cycle 0..11 so each machine has a different stock profile.
+      const quantity = (mi * 2 + si * 3) % (capacity + 1);
+      return { machineId: machine.id, code, productId: product.id, capacity, quantity };
+    });
+  });
+  await db.insert(inventorySlots).values(slotValues);
 
-  console.log("Seeded: 1 location, 2 products, 1 machine, 2 slots.");
+  console.log(
+    `Seeded: ${locationRows.length} locations, ${productRows.length} products, ` +
+      `${machineRows.length} machines, ${slotValues.length} inventory slots ` +
+      `(statuses: ${MACHINE_STATUSES.join("/")}).`,
+  );
 }
 
 main().catch((e) => {
