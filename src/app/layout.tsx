@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import Link from "next/link";
+import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Vending Ventures — Operator Console",
@@ -9,14 +11,16 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body
-        style={{
-          fontFamily: "system-ui, -apple-system, sans-serif",
-          margin: 0,
-          background: "#0b0f17",
-          color: "#e6edf3",
-        }}
-      >
+      <body>
+        <nav className="nav">
+          <Link href="/" className="nav-brand">
+            🥤 Vending Ventures
+          </Link>
+          <div className="nav-links">
+            <Link href="/">Fleet</Link>
+            <Link href="/products">Products</Link>
+          </div>
+        </nav>
         {children}
       </body>
     </html>
