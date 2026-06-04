@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { inventorySlots, machines, type NewMachine } from "@/db/schema";
 import { MACHINE_STATUSES } from "@/db/enums";
 import { handle, notFound, ok, readJson } from "@/lib/api";
+import { withHealth } from "@/lib/health";
 import { optEnum, optNullableString, optString } from "@/lib/validate";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -22,7 +23,7 @@ export const GET = handle(async (_req: Request, { params }: Ctx) => {
     .from(inventorySlots)
     .where(eq(inventorySlots.machineId, id))
     .orderBy(asc(inventorySlots.code));
-  return ok({ ...machine, slots });
+  return ok({ ...withHealth(machine), slots });
 });
 
 /** PATCH /api/machines/:id — update mutable fields. */

@@ -44,9 +44,18 @@ export const machines = sqliteTable(
     name: text("name").notNull(),
     model: text("model"),
     serialNumber: text("serial_number").notNull(),
+    // Operator-managed lifecycle status.
     // Allowed: "ONLINE" | "OFFLINE" | "MAINTENANCE" | "DECOMMISSIONED"
     status: text("status").notNull().default("OFFLINE"),
     locationId: text("location_id").references(() => locations.id, { onDelete: "set null" }),
+    // Telemetry-derived health fields, updated on each telemetry report.
+    // `lastSeenAt` is the timestamp of the most recent telemetry; `null` means
+    // the machine has never reported. `lastReportedStatus` is the device's raw
+    // self-reported health from that report. The *derived* health surfaced by
+    // the API combines these with a staleness rule (see lib/health.ts).
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp" }),
+    // Allowed: "ONLINE" | "OFFLINE" | "ERROR" (TELEMETRY_STATUSES)
+    lastReportedStatus: text("last_reported_status"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -54,6 +63,45 @@ export const machines = sqliteTable(
     uniqueIndex("machines_serial_number_unique").on(t.serialNumber),
     index("machines_location_id_idx").on(t.locationId),
     index("machines_status_idx").on(t.status),
+    index("machines_last_seen_at_idx").on(t.lastSeenAt),
+  ],
+);
+
+/**
+ * An append-only telemetry report from a machine.
+ *
+ * Machines post heartbeats reporting their runtime status (and, optionally, a
+ * snapshot of slot stock levels). Each report is persisted here for history /
+ * audit; the machine record carries the latest-status rollup and the reported
+ * stock is applied to the machine's inventory slots at ingestion time.
+ */
+export const telemetryEvents = sqliteTable(
+  "telemetry_events",
+  {
+    id: id(),
+    machineId: text("machine_id")
+      .notNull()
+      .references(() => machines.id, { onDelete: "cascade" }),
+    // Allowed: "ONLINE" | "OFFLINE" | "ERROR" (TELEMETRY_STATUSES)
+    status: text("status").notNull(),
+    // Optional device error context when status is "ERROR".
+    errorCode: text("error_code"),
+    message: text("message"),
+    // JSON snapshot of the stock levels reported in this heartbeat, as sent by
+    // the device: `[{ "code": "A1", "quantity": 7 }, ...]`. Kept verbatim for
+    // audit even after the values are applied to inventory_slots.
+    reportedStock: text("reported_stock"),
+    // When the device says the report was generated (defaults to receipt time).
+    reportedAt: integer("reported_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    // When the server received/persisted the report.
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("telemetry_events_machine_id_idx").on(t.machineId),
+    index("telemetry_events_reported_at_idx").on(t.reportedAt),
+    index("telemetry_events_machine_reported_idx").on(t.machineId, t.reportedAt),
   ],
 );
 
@@ -137,3 +185,5 @@ export type Location = typeof locations.$inferSelect;
 export type NewLocation = typeof locations.$inferInsert;
 export type SalesTransaction = typeof salesTransactions.$inferSelect;
 export type NewSalesTransaction = typeof salesTransactions.$inferInsert;
+export type TelemetryEvent = typeof telemetryEvents.$inferSelect;
+export type NewTelemetryEvent = typeof telemetryEvents.$inferInsert;

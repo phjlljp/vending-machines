@@ -49,23 +49,40 @@ documented allowed values; these can be promoted to Postgres enums when we move 
 
 ```
 Location 1───* Machine 1───* InventorySlot *───1 Product
-                  │                  │
-                  │                  │
+                  │  │               │
+                  │  *               │
+                  │  TelemetryEvent  │
                   *                  *
             SalesTransaction ────────┘
             (machine, optional slot, optional product)
 ```
 
-| Entity             | Purpose                                          | M0 status |
+| Entity             | Purpose                                          | Status |
 | ------------------ | ------------------------------------------------ | --------- |
-| `Machine`          | A physical vending machine in the fleet.         | Fleshed out |
+| `Machine`          | A physical vending machine in the fleet.         | Fleshed out (+ telemetry health rollup in M2) |
 | `Product`          | A catalog item, independent of any machine.      | Fleshed out |
 | `InventorySlot`    | A slot in a machine holding units of a product.  | Fleshed out |
 | `Location`         | A site hosting one or more machines.             | Defined (minimal) |
+| `TelemetryEvent`   | An append-only heartbeat report from a machine.  | Fleshed out (M2) |
 | `SalesTransaction` | A completed/attempted sale.                      | Defined (minimal) |
 
-Referential integrity: deleting a `Machine` cascades to its slots and transactions; deleting a
-`Product` or `Location` nulls the references rather than destroying machines/sales history.
+Referential integrity: deleting a `Machine` cascades to its slots, telemetry, and transactions;
+deleting a `Product` or `Location` nulls the references rather than destroying machines/sales history.
+
+### Machine health vs. status (M2)
+
+A machine carries two distinct notions of state, kept separate on purpose:
+
+- **`status`** — the operator-managed lifecycle (`ONLINE`/`OFFLINE`/`MAINTENANCE`/`DECOMMISSIONED`),
+  set via the fleet API. This reflects operator intent.
+- **`health`** — *derived* from telemetry and never written directly. `lastSeenAt` and
+  `lastReportedStatus` are rolled onto the machine on each heartbeat; the API computes `health` from
+  them (`src/lib/health.ts`): no report yet → `UNKNOWN`; last report older than the staleness window
+  (default 10 min) → `OFFLINE`; otherwise the last reported status (`ONLINE`/`OFFLINE`/`ERROR`).
+
+Keeping these separate means telemetry never silently overwrites operator intent (a machine pulled
+for `MAINTENANCE` still shows that lifecycle status while its live `health` is surfaced alongside),
+and "machine went silent" is correctly treated as down rather than trusting a stale `ONLINE`.
 
 The authoritative definition is [`src/db/schema.ts`](./src/db/schema.ts); generated SQL migrations
 live in `drizzle/`.
@@ -80,6 +97,7 @@ src/
     api/
       health/route.ts     # liveness endpoint
       machines/           # GET list / POST + [id]: GET / PATCH / DELETE
+                          #   + [id]/telemetry: POST report / GET history (M2)
       products/           # GET list / POST + [id]: GET / PATCH / DELETE
       locations/          # GET list / POST + [id]: GET / PATCH / DELETE
       inventory-slots/    # GET list / POST + [id]: GET / PATCH / DELETE
@@ -92,6 +110,7 @@ src/
   lib/
     api.ts                # response envelope, ApiError, DB-error mapping
     validate.ts           # request-body field validators
+    health.ts             # telemetry-derived machine health (M2)
     money.ts              # integer-cents money helpers
 drizzle/                  # generated SQL migrations + journal (committed)
 tests/                    # Vitest tests (incl. api.test.ts: route-level coverage)

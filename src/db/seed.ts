@@ -1,7 +1,8 @@
+import { eq } from "drizzle-orm";
 import { db } from "./client";
-import { MACHINE_STATUSES, type MachineStatus } from "./enums";
+import { MACHINE_STATUSES, type MachineStatus, type TelemetryStatus } from "./enums";
 import { runMigrations } from "./migrate";
-import { inventorySlots, locations, machines, products } from "./schema";
+import { inventorySlots, locations, machines, products, telemetryEvents } from "./schema";
 
 /**
  * Seed a realistic small fleet for local development and demos.
@@ -46,7 +47,8 @@ const MACHINES = Array.from({ length: 10 }, (_, i) => {
 });
 
 async function clear() {
-  // Order matters for FK integrity; slots reference machines/products.
+  // Order matters for FK integrity; telemetry/slots reference machines.
+  await db.delete(telemetryEvents);
   await db.delete(inventorySlots);
   await db.delete(machines);
   await db.delete(products);
@@ -87,10 +89,48 @@ async function main() {
   });
   await db.insert(inventorySlots).values(slotValues);
 
+  // Seed telemetry so the fleet shows a realistic spread of derived health:
+  // most machines reported recently (ONLINE/ERROR), one went silent long ago
+  // (derives OFFLINE via the staleness rule), and one has never reported
+  // (stays UNKNOWN). Deterministic offsets, no randomness.
+  const now = Date.now();
+  const MIN = 60_000;
+  const telemetryPlan: { reportedStatus: TelemetryStatus; minutesAgo: number }[] = [
+    { reportedStatus: "ONLINE", minutesAgo: 1 },
+    { reportedStatus: "ONLINE", minutesAgo: 2 },
+    { reportedStatus: "ONLINE", minutesAgo: 3 },
+    { reportedStatus: "ERROR", minutesAgo: 4 },
+    { reportedStatus: "ONLINE", minutesAgo: 2 },
+    { reportedStatus: "ERROR", minutesAgo: 6 },
+    { reportedStatus: "ONLINE", minutesAgo: 1 },
+    { reportedStatus: "OFFLINE", minutesAgo: 60 }, // stale → derives OFFLINE
+    { reportedStatus: "ONLINE", minutesAgo: 5 },
+    // 10th machine intentionally has no telemetry → health UNKNOWN.
+  ];
+
+  let telemetryCount = 0;
+  for (let i = 0; i < telemetryPlan.length; i++) {
+    const machine = machineRows[i];
+    const { reportedStatus, minutesAgo } = telemetryPlan[i];
+    const reportedAt = new Date(now - minutesAgo * MIN);
+    await db.insert(telemetryEvents).values({
+      machineId: machine.id,
+      status: reportedStatus,
+      errorCode: reportedStatus === "ERROR" ? "E_SENSOR" : null,
+      message: reportedStatus === "ERROR" ? "Temperature sensor fault" : null,
+      reportedAt,
+    });
+    await db
+      .update(machines)
+      .set({ lastSeenAt: reportedAt, lastReportedStatus: reportedStatus })
+      .where(eq(machines.id, machine.id));
+    telemetryCount++;
+  }
+
   console.log(
     `Seeded: ${locationRows.length} locations, ${productRows.length} products, ` +
-      `${machineRows.length} machines, ${slotValues.length} inventory slots ` +
-      `(statuses: ${MACHINE_STATUSES.join("/")}).`,
+      `${machineRows.length} machines, ${slotValues.length} inventory slots, ` +
+      `${telemetryCount} telemetry reports (statuses: ${MACHINE_STATUSES.join("/")}).`,
   );
 }
 

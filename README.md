@@ -3,8 +3,9 @@
 The software platform for running the best vending machines on the planet: fleet management,
 inventory, and sales for operators.
 
-> **Status:** Milestone **M1 — Fleet Management**. Builds on the M0 foundation with the fleet data
-> model and a JSON API for machines, products, locations, and inventory. See [Fleet API](#fleet-api-m1).
+> **Status:** Milestone **M2 — Telemetry & Restocking** (in progress). Builds on the M1 fleet API
+> with machine telemetry ingestion: machines report status + stock, and the platform derives and
+> surfaces per-machine health. See [Fleet API](#fleet-api-m1) and [Telemetry](#telemetry-m2).
 
 ## Tech stack (thesis)
 
@@ -73,17 +74,20 @@ appropriate status (`400` validation, `404` not found, `409` unique conflict).
 
 | Resource         | Collection (`/api/...`) | Item (`/api/.../:id`) | List filters |
 | ---------------- | ----------------------- | --------------------- | ------------ |
-| Machines         | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `status`, `locationId`, `q` (name/serial) |
+| Machines         | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `status`, `locationId`, `q` (name/serial), `health` |
 | Products         | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `category`, `q` (name) |
 | Locations        | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `region`, `q` (name) |
 | Inventory slots  | `GET` list, `POST` create | `GET`, `PATCH`, `DELETE` | `machineId`, `productId`, `lowStock` (+`lowStockThreshold`) |
+| Telemetry        | — | `POST`, `GET` at `/api/machines/:id/telemetry` | (`GET`) `status`, `limit` |
 
 Notes:
 
 - `GET /api/machines/:id` embeds the machine's inventory `slots`; `GET /api/locations/:id` embeds its
   `machines`.
 - Money is integer **cents** (`unitPriceCents`). Inventory `quantity` may not exceed `capacity`.
-- Machine `status` is one of `ONLINE`, `OFFLINE`, `MAINTENANCE`, `DECOMMISSIONED`.
+- Machine `status` (operator lifecycle) is one of `ONLINE`, `OFFLINE`, `MAINTENANCE`, `DECOMMISSIONED`.
+- Machine reads also carry telemetry-derived **`health`** (`ONLINE`/`OFFLINE`/`ERROR`/`UNKNOWN`),
+  `lastSeenAt`, and `lastReportedStatus` — see [Telemetry](#telemetry-m2).
 
 Examples:
 
@@ -104,8 +108,40 @@ curl 'localhost:3000/api/machines?status=ONLINE'
 curl 'localhost:3000/api/inventory-slots?lowStock=true&lowStockThreshold=3'
 ```
 
-`npm run db:seed` loads a realistic fleet (5 locations, 10 products, 10 machines, 60 slots) to explore
-these endpoints against.
+`npm run db:seed` loads a realistic fleet (5 locations, 10 products, 10 machines, 60 slots) plus
+seed telemetry that spreads machines across all four health states to explore these endpoints against.
+
+## Telemetry (M2)
+
+Machines report a heartbeat to `POST /api/machines/:id/telemetry`. A report carries the device's
+self-reported `status` (`ONLINE`/`OFFLINE`/`ERROR`), optional error context, an optional `reportedAt`
+(ISO-8601 or epoch ms; defaults to receipt time), and an optional `stock` snapshot of slot quantities.
+
+On ingestion the platform:
+
+- persists the report (append-only history, queryable via `GET /api/machines/:id/telemetry`);
+- rolls `lastSeenAt` + `lastReportedStatus` onto the machine (older, out-of-order reports don't regress it);
+- applies the reported `stock` to the machine's slots by `code` (clamped to `capacity`; unknown codes
+  are skipped and reported back in the response).
+
+**Health vs. status.** A machine's operator-managed lifecycle `status` is distinct from its
+telemetry-derived **`health`**. Health is computed from telemetry: a machine that hasn't reported
+within the staleness window (default 10 min) is `OFFLINE` even if its last report said `ONLINE`; one
+that has never reported is `UNKNOWN`. Health is attached to every machine read and is filterable via
+`GET /api/machines?health=ERROR`.
+
+```bash
+# A machine posts a heartbeat with status + current stock levels
+curl -X POST localhost:3000/api/machines/$MACHINE_ID/telemetry \
+  -H 'content-type: application/json' \
+  -d '{"status":"ONLINE","stock":[{"code":"A1","quantity":7},{"code":"A2","quantity":0}]}'
+
+# Read a machine's recent telemetry (newest first)
+curl 'localhost:3000/api/machines/'$MACHINE_ID'/telemetry?limit=20'
+
+# Find machines currently reporting an error
+curl 'localhost:3000/api/machines?health=ERROR'
+```
 
 ## Run with Docker
 

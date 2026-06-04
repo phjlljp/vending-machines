@@ -85,6 +85,28 @@ export function optInt(
   return asInt(obj[key], key, opts);
 }
 
+/**
+ * Optional timestamp. Accepts an ISO-8601 string or epoch milliseconds (number)
+ * and returns a `Date`; returns `undefined` when the key is absent. Throws 400
+ * on an unparseable value. Handy for device-supplied report times.
+ */
+export function optTimestamp(obj: Record<string, unknown>, key: string): Date | undefined {
+  if (!(key in obj) || obj[key] === undefined) return undefined;
+  const value = obj[key];
+  if (value === null) throw badRequest(`"${key}" must not be null`);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw badRequest(`"${key}" must be a valid epoch-millis timestamp`);
+    return new Date(value);
+  }
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    if (Number.isNaN(ms)) throw badRequest(`"${key}" must be an ISO-8601 date string`);
+    return new Date(ms);
+  }
+  throw badRequest(`"${key}" must be an ISO-8601 string or epoch-millis number`);
+}
+
 export function reqEnum<T extends string>(
   obj: Record<string, unknown>,
   key: string,

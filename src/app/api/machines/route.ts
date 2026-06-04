@@ -1,18 +1,23 @@
 import { and, asc, eq, like, or, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { machines } from "@/db/schema";
-import { MACHINE_STATUSES } from "@/db/enums";
+import { MACHINE_HEALTHS, MACHINE_STATUSES } from "@/db/enums";
 import { badRequest, created, handle, ok, readJson } from "@/lib/api";
+import { withHealth } from "@/lib/health";
 import { optEnum, optString, reqString } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/machines — list machines, optionally filtered by status, location, or name/serial. */
+/**
+ * GET /api/machines — list machines, optionally filtered by status, location,
+ * name/serial, or derived health. Each row carries telemetry-derived health.
+ */
 export const GET = handle(async (req: Request) => {
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
   const locationId = url.searchParams.get("locationId");
   const q = url.searchParams.get("q");
+  const health = url.searchParams.get("health");
 
   const filters: SQL[] = [];
   if (status) {
@@ -26,6 +31,9 @@ export const GET = handle(async (req: Request) => {
     const term = `%${q}%`;
     filters.push(or(like(machines.name, term), like(machines.serialNumber, term)) as SQL);
   }
+  if (health && !MACHINE_HEALTHS.includes(health as (typeof MACHINE_HEALTHS)[number])) {
+    throw badRequest(`"health" must be one of: ${MACHINE_HEALTHS.join(", ")}`);
+  }
 
   const rows = await db
     .select()
@@ -33,7 +41,11 @@ export const GET = handle(async (req: Request) => {
     .where(filters.length ? and(...filters) : undefined)
     .orderBy(asc(machines.name));
 
-  return ok(rows);
+  // Health is derived (depends on "now" + a staleness rule), so it's computed
+  // here and filtered in-process rather than in SQL.
+  const now = new Date();
+  const withHealthRows = rows.map((m) => withHealth(m, now));
+  return ok(health ? withHealthRows.filter((m) => m.health === health) : withHealthRows);
 });
 
 /** POST /api/machines — register a machine in the fleet. */
