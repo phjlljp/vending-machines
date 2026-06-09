@@ -21,7 +21,7 @@ A boring, productive, full-stack TypeScript stack so every later milestone moves
 | Tests          | **Vitest**                      | Fast, TS-native, minimal config. |
 | Lint / format  | **ESLint** + **Prettier**       | Standard, boring, autofixable. |
 | CI             | **GitHub Actions**              | Build + lint + typecheck + test on every push/PR. |
-| Deploy target  | **Container (Dockerfile)**      | Portable; no cloud account required yet. |
+| Deploy target  | **Fly.io (Docker + volume)**    | Container + persistent volume keeps SQLite in prod. See [DEPLOYMENT.md](./DEPLOYMENT.md). |
 
 > **Why `node:sqlite` and not `better-sqlite3`/Prisma?** This stack avoids any
 > dependency that downloads native binaries at install time, so it installs and
@@ -147,8 +147,17 @@ curl 'localhost:3000/api/machines?health=ERROR'
 
 ```bash
 docker build -t vending-platform .
-docker run --rm -p 3000:3000 vending-platform
+docker run --rm -p 3000:3000 -e DATABASE_URL="file:/data/dev.db" -v "$PWD/data:/data" vending-platform
 ```
+
+The container applies DB migrations on start, then serves on port 3000. Mount a
+volume at `/data` (and point `DATABASE_URL` there) so the SQLite DB persists.
+
+## Production deployment
+
+Deploys to **Fly.io** (Docker + persistent volume, SQLite kept as-is). Pushes to
+`main` auto-deploy after CI passes. Full setup, required secrets, and ops notes:
+**[DEPLOYMENT.md](./DEPLOYMENT.md)**.
 
 ## Verify the scaffold
 

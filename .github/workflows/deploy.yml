@@ -1,0 +1,51 @@
+name: Deploy
+
+# Auto-deploy to Fly.io after CI passes on main. We key off the CI workflow's
+# completion (workflow_run) rather than `push` so we never deploy a commit that
+# failed lint/typecheck/test/build.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+# Never run two production deploys at once (SQLite single-machine; concurrent
+# `fly deploy` runs would race). Queue them instead of cancelling.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Fly.io
+    runs-on: ubuntu-latest
+    # Only deploy when CI succeeded AND it was the main branch.
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: vending-ventures-platform
+      FLY_REGION: iad
+      FLY_ORG: personal
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      # First-run bootstrap: create the app and the persistent SQLite volume if
+      # they don't exist yet. Both steps are idempotent, so steady-state deploys
+      # skip straight to `flyctl deploy`.
+      - name: Ensure app exists
+        run: |
+          flyctl status --app "$FLY_APP" >/dev/null 2>&1 \
+            || flyctl apps create "$FLY_APP" --org "$FLY_ORG"
+
+      - name: Ensure data volume exists
+        run: |
+          if ! flyctl volumes list --app "$FLY_APP" | grep -qw data; then
+            flyctl volumes create data \
+              --app "$FLY_APP" --region "$FLY_REGION" --size 1 --yes
+          fi
+
+      - name: Deploy
+        run: flyctl deploy --remote-only --app "$FLY_APP" --ha=false
